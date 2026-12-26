@@ -1,0 +1,673 @@
+{
+  "name": "Agenda Google - Core",
+  "nodes": [
+    {
+      "id": "post-it",
+      "name": "Post-it",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -340
+      ],
+      "parameters": {
+        "content": "## Agenda Google - Core\n**função:** valida os pedidos, aplica as travas e fala com Google Calendar e Google Tasks\n**gatilho:** chamada do workflow Agenda Google - MCP\n**consome:** credencial Google (nós \"Google com corpo\" e \"Google sem corpo\")\n**entrega:** resposta padrão { ok, operacao, dados, avisos }\n**versão:** 1.1.0\n**atenção:** não tem URL pública. Depois de importar, desligue o salvamento de execuções nas configurações. Fuso: constantes FUSO e DESLOCAMENTO, no nó Motor",
+        "width": 620,
+        "height": 300
+      }
+    },
+    {
+      "id": "entrada",
+      "name": "Entrada",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "operacao",
+              "type": "string"
+            },
+            {
+              "name": "pagina",
+              "type": "string"
+            },
+            {
+              "name": "calendario",
+              "type": "string"
+            },
+            {
+              "name": "inicio",
+              "type": "string"
+            },
+            {
+              "name": "fim",
+              "type": "string"
+            },
+            {
+              "name": "busca",
+              "type": "string"
+            },
+            {
+              "name": "tipo",
+              "type": "string"
+            },
+            {
+              "name": "limite",
+              "type": "string"
+            },
+            {
+              "name": "evento_id",
+              "type": "string"
+            },
+            {
+              "name": "calendarios",
+              "type": "string"
+            },
+            {
+              "name": "id_requisicao",
+              "type": "string"
+            },
+            {
+              "name": "titulo",
+              "type": "string"
+            },
+            {
+              "name": "descricao",
+              "type": "string"
+            },
+            {
+              "name": "local",
+              "type": "string"
+            },
+            {
+              "name": "recorrencia",
+              "type": "string"
+            },
+            {
+              "name": "fuso",
+              "type": "string"
+            },
+            {
+              "name": "lembretes",
+              "type": "string"
+            },
+            {
+              "name": "visibilidade",
+              "type": "string"
+            },
+            {
+              "name": "disponibilidade",
+              "type": "string"
+            },
+            {
+              "name": "cor",
+              "type": "string"
+            },
+            {
+              "name": "criar_meet",
+              "type": "string"
+            },
+            {
+              "name": "convidados",
+              "type": "string"
+            },
+            {
+              "name": "notificar_convidados",
+              "type": "string"
+            },
+            {
+              "name": "etag",
+              "type": "string"
+            },
+            {
+              "name": "alcance",
+              "type": "string"
+            },
+            {
+              "name": "adicionar_convidados",
+              "type": "string"
+            },
+            {
+              "name": "remover_convidados",
+              "type": "string"
+            },
+            {
+              "name": "limpar_campos",
+              "type": "string"
+            },
+            {
+              "name": "confirmar",
+              "type": "string"
+            },
+            {
+              "name": "calendario_destino",
+              "type": "string"
+            },
+            {
+              "name": "lista",
+              "type": "string"
+            },
+            {
+              "name": "situacao",
+              "type": "string"
+            },
+            {
+              "name": "prazo_de",
+              "type": "string"
+            },
+            {
+              "name": "prazo_ate",
+              "type": "string"
+            },
+            {
+              "name": "tarefa_id",
+              "type": "string"
+            },
+            {
+              "name": "notas",
+              "type": "string"
+            },
+            {
+              "name": "prazo",
+              "type": "string"
+            },
+            {
+              "name": "tarefa_pai",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "motor",
+      "name": "Motor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Motor da Agenda Google. Cada operação é uma sequência de chamadas (yield).\n// A cada volta do laço, a sequência é refeita com as respostas já recebidas.\n// Troque as duas linhas juntas se o seu fuso for outro.\nconst FUSO = 'America/Sao_Paulo';\nconst DESLOCAMENTO = '-03:00';\nconst GRAVA = ['agenda_criar_evento', 'agenda_alterar_evento', 'agenda_excluir_evento', 'agenda_mover_evento', 'tarefas_criar', 'tarefas_alterar', 'tarefas_excluir'];\n\nclass Falha extends Error {\n  constructor(codigo, mensagem, extra = {}) { super(mensagem); this.codigo = codigo; this.extra = extra; }\n}\nconst falhar = (codigo, mensagem, extra) => { throw new Falha(codigo, mensagem, extra); };\nconst invalida = (m) => falhar('ENTRADA_INVALIDA', m);\n\n// ---------- leitura dos parâmetros ----------\nconst tem = (v) => v !== undefined && v !== null && String(v).trim() !== '';\nconst texto = (v) => (tem(v) ? String(v).trim() : '');\nfunction sim(v, nome) {\n  const t = texto(v).toLowerCase();\n  if (t === '' || ['false', 'nao', 'não'].includes(t)) return false;\n  if (['true', 'sim'].includes(t)) return true;\n  return invalida(`${nome}: use true ou false.`);\n}\nfunction opcao(v, nome, lista, padrao) {\n  const t = texto(v).toLowerCase();\n  if (!t) return padrao;\n  if (!lista.includes(t)) invalida(`${nome}: use ${lista.join(', ')}.`);\n  return t;\n}\nfunction identificador(v, nome, padrao) {\n  const t = texto(v) || padrao;\n  if (!t) invalida(`${nome} é obrigatório.`);\n  if (t.length > 1024 || !/^[A-Za-z0-9_@.#%+=-]+$/.test(t) || /^\\.+$/.test(t)) invalida(`${nome} tem formato inválido.`);\n  return encodeURIComponent(t);\n}\nfunction limite(v, max, padrao) {\n  if (!tem(v)) return padrao;\n  const n = Number(v);\n  if (!Number.isInteger(n) || n < 1 || n > max) invalida(`limite: use um número de 1 a ${max}.`);\n  return n;\n}\nfunction consulta(o) {\n  const p = [];\n  for (const [k, v] of Object.entries(o)) {\n    if (v === undefined || v === null || v === '') continue;\n    for (const x of Array.isArray(v) ? v : [v]) p.push(`${k}=${encodeURIComponent(x)}`);\n  }\n  return p.length ? '?' + p.join('&') : '';\n}\n\n// ---------- datas ----------\nfunction ehData(t) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(t)) return false;\n  const d = new Date(t + 'T00:00:00Z');\n  return !isNaN(d) && d.toISOString().slice(0, 10) === t;\n}\nfunction ehDataHora(t) {\n  const m = /^(\\d{4}-\\d{2}-\\d{2})T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})$/.exec(t);\n  return !!m && ehData(m[1]) && !isNaN(new Date(t));\n}\nfunction somaDias(d, n) {\n  const x = new Date(d + 'T00:00:00Z');\n  x.setUTCDate(x.getUTCDate() + n);\n  return x.toISOString().slice(0, 10);\n}\nfunction quando(v, nome) {\n  const t = texto(v);\n  if (!ehData(t) && !ehDataHora(t)) invalida(`${nome}: use AAAA-MM-DD (dia inteiro) ou data e hora com deslocamento, como 2027-01-10T14:00:00-03:00.`);\n  return t;\n}\nfunction fusoDe(v) {\n  const t = texto(v) || FUSO;\n  try { new Intl.DateTimeFormat('pt-BR', { timeZone: t }); } catch (_) { invalida('fuso inválido. Exemplo: America/Sao_Paulo.'); }\n  return t;\n}\n// Limites de busca. Data pura vira o dia no fuso configurado; o fim inclui o último dia.\nfunction periodo(e, st, dias) {\n  if (texto(e.pagina) && !(tem(e.inicio) && tem(e.fim))) invalida('Para ler a próxima página, repita inicio e fim usados na primeira.');\n  let ini = tem(e.inicio) ? quando(e.inicio, 'inicio') : st.agora;\n  if (ehData(ini)) ini += 'T00:00:00' + DESLOCAMENTO;\n  let fim = tem(e.fim) ? quando(e.fim, 'fim') : new Date(new Date(ini).getTime() + dias * 864e5).toISOString();\n  if (ehData(fim)) fim = somaDias(fim, 1) + 'T00:00:00' + DESLOCAMENTO;\n  if (new Date(fim) <= new Date(ini)) invalida('fim deve ser depois de inicio.');\n  return { ini, fim };\n}\n\n// ---------- respostas do Google ----------\nconst semAspas = (t) => String(t || '').replace(/^W\\//, '').replace(/^\"+|\"+$/g, '');\nconst motivo = (r) => String(r.body?.error?.errors?.[0]?.reason || r.body?.error?.status || '');\nconst deLimite = (r) => r.status === 429 || (r.status === 403 && /ratelimit|quota|RESOURCE_EXHAUSTED/i.test(motivo(r)));\nconst transitorio = (r) => r.status === 0 || r.status >= 500 || deLimite(r);\nfunction conferir(r, gravacao) {\n  if (r.status >= 200 && r.status < 300) return r.body || {};\n  if (r.credencial || r.status === 401) falhar('CREDENCIAL_EXPIRADA', 'O acesso ao Google expirou. O dono precisa reconectar a credencial no n8n.');\n  if (deLimite(r)) falhar('LIMITE_GOOGLE', 'O Google limitou as chamadas. Tente de novo em alguns minutos.', { repetivel: true });\n  if (r.status === 403) falhar('SEM_PERMISSAO', 'A conta não tem permissão para esta ação, ou a API não está ativada.');\n  if (r.status === 404 || r.status === 410) falhar('NAO_ENCONTRADO', 'Item não encontrado. Confira o ID e o calendário ou a lista.');\n  if (r.status === 412) falhar('CONFLITO_VERSAO', r.ambiguo\n    ? 'Uma tentativa anterior pode ter sido gravada. Leia o item e confira antes de repetir.'\n    : 'O item mudou desde a leitura. Leia novamente.');\n  if (r.status === 400) falhar('ENTRADA_INVALIDA', 'O Google recusou os dados enviados. Confira datas, recorrência e a página pedida.');\n  if (gravacao) falhar('ERRO_GOOGLE', 'O Google falhou durante a gravação e o resultado é incerto. Leia e confira antes de repetir.');\n  return falhar('ERRO_GOOGLE', 'O Google não respondeu como esperado.', { repetivel: true });\n}\nconst ler = (path, api = 'agenda') => ({ api, method: 'GET', path, repetir: true });\n\n// ---------- eventos ----------\nfunction evento(v) {\n  const dia = !!v.start?.date;\n  return {\n    id: v.id, etag: semAspas(v.etag), tipo: v.eventType || 'default', situacao: v.status,\n    titulo: v.summary || '', descricao: v.description || '', local: v.location || '',\n    dia_inteiro: dia,\n    inicio: v.start?.date || v.start?.dateTime || null,\n    fim: dia ? somaDias(v.end.date, -1) : v.end?.dateTime || null,\n    fuso: v.start?.timeZone || null,\n    recorrencia: v.recurrence || [], serie_id: v.recurringEventId || null,\n    convidados: (v.attendees || []).map((a) => ({ email: a.email, resposta: a.responseStatus })),\n    organizador: v.organizer?.email || null, meet: v.hangoutLink || null,\n    lembretes: v.reminders?.useDefault ? 'padrao' : (v.reminders?.overrides || []).map((l) => `${l.method}:${l.minutes}`).join(',') || 'nenhum',\n    visibilidade: v.visibility || 'default', disponibilidade: v.transparency === 'transparent' ? 'livre' : 'ocupado',\n    cor: v.colorId || null, link: v.htmlLink || null,\n  };\n}\nconst TIPOS = { comum: 'default', default: 'default', aniversario: 'birthday', birthday: 'birthday', foco: 'focusTime', focustime: 'focusTime', ausencia: 'outOfOffice', outofoffice: 'outOfOffice', local_trabalho: 'workingLocation', workinglocation: 'workingLocation', gmail: 'fromGmail', fromgmail: 'fromGmail' };\nfunction tipoDe(v) {\n  const t = texto(v).toLowerCase();\n  if (!t) return null;\n  if (!Object.hasOwn(TIPOS, t)) falhar('TIPO_NAO_SUPORTADO', 'tipo: use comum, aniversario, foco, ausencia, local_trabalho ou gmail.');\n  return TIPOS[t];\n}\nfunction lembretes(v) {\n  const t = texto(v).toLowerCase();\n  if (t === 'padrao' || t === 'padrão') return { useDefault: true };\n  if (t === 'nenhum') return { useDefault: false, overrides: [] };\n  const l = t.split(',').map((x) => /^\\s*(popup|email):(\\d{1,5})\\s*$/.exec(x));\n  if (l.length > 5 || l.some((m) => !m || Number(m[2]) > 40320)) invalida('lembretes: use padrao, nenhum ou até 5 itens como popup:10,email:60 (minutos antes, até 40320).');\n  return { useDefault: false, overrides: l.map((m) => ({ method: m[1], minutes: Number(m[2]) })) };\n}\nfunction recorrencia(v) {\n  const l = texto(v).split(/\\r?\\n/).map((x) => x.trim()).filter(Boolean).map((x) => (/^FREQ=/i.test(x) ? 'RRULE:' + x : x));\n  if (!l.some((x) => /^RRULE:.*FREQ=/i.test(x)) || l.some((x) => !/^(RRULE|EXDATE|RDATE)[:;]/i.test(x))) invalida('recorrencia: use RRULE, como RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=10.');\n  return l;\n}\nfunction emails(v, nome) {\n  const l = texto(v).split(/[,;\\s]+/).filter(Boolean).map((x) => x.toLowerCase());\n  if (l.some((x) => !/^[^@\\s<>\"]+@[^@\\s<>\"]+\\.[a-z]{2,}$/.test(x))) invalida(`${nome}: use e-mails separados por vírgula.`);\n  return [...new Set(l)];\n}\nfunction camposSimples(e, corpo) {\n  if (tem(e.titulo)) corpo.summary = texto(e.titulo);\n  if (tem(e.descricao)) corpo.description = texto(e.descricao);\n  if (tem(e.local)) corpo.location = texto(e.local);\n  if (tem(e.lembretes)) corpo.reminders = lembretes(e.lembretes);\n  if (tem(e.visibilidade)) corpo.visibility = { padrao: 'default', publico: 'public', privado: 'private' }[opcao(e.visibilidade, 'visibilidade', ['padrao', 'publico', 'privado'])];\n  if (tem(e.disponibilidade)) corpo.transparency = opcao(e.disponibilidade, 'disponibilidade', ['livre', 'ocupado']) === 'livre' ? 'transparent' : 'opaque';\n  if (tem(e.cor)) corpo.colorId = opcao(e.cor, 'cor', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);\n}\nfunction ordem(ini, fim) {\n  if (ehData(ini) !== ehData(fim)) invalida('inicio e fim devem ser ambos datas ou ambos data e hora.');\n  if (ehData(ini) ? fim < ini : new Date(fim) <= new Date(ini)) invalida('fim deve ser depois de inicio (em dia inteiro, pode ser o mesmo dia).');\n}\nconst ponta = (t, fuso, ehFim) => (ehData(t) ? { date: ehFim ? somaDias(t, 1) : t } : { dateTime: t, timeZone: fuso });\nconst pontaTroca = (t, fuso, ehFim) => (ehData(t) ? { ...ponta(t, fuso, ehFim), dateTime: null, timeZone: null } : { ...ponta(t, fuso, ehFim), date: null });\n// O id do evento é o id_requisicao em hexadecimal: só usa 0-9 e a-f, e não colide.\nfunction idDaRequisicao(v) {\n  const t = texto(v);\n  if (!/^[\\x21-\\x7e]{8,120}$/.test(t)) invalida('id_requisicao: use de 8 a 120 caracteres, sem espaços nem acentos, exclusivo deste pedido.');\n  let h = 'mcp';\n  for (const c of t) h += c.charCodeAt(0).toString(16).padStart(2, '0');\n  return h;\n}\n\nfunction* criarEvento(e) {\n  const cal = identificador(e.calendario, 'calendario', 'primary');\n  const tipo = tipoDe(e.tipo) || 'default';\n  if (tipo === 'fromGmail') falhar('TIPO_NAO_SUPORTADO', 'O Google não permite criar eventos do tipo Gmail.');\n  if (!['default', 'birthday'].includes(tipo) && cal !== 'primary') falhar('TIPO_NAO_SUPORTADO', 'Este tipo só existe no calendário principal.');\n  if (!tem(e.titulo)) invalida('titulo é obrigatório.');\n  const id = idDaRequisicao(e.id_requisicao);\n  const fuso = fusoDe(e.fuso);\n  const ini = quando(e.inicio, 'inicio');\n  if (!tem(e.fim) && !ehData(ini)) invalida('fim é obrigatório em evento com horário.');\n  const fim = tem(e.fim) ? quando(e.fim, 'fim') : ini;\n  ordem(ini, fim);\n  const convidados = emails(e.convidados, 'convidados');\n  const notificar = sim(e.notificar_convidados, 'notificar_convidados');\n  if (convidados.length && !notificar) falhar('CONVIDADOS_NAO_AUTORIZADOS', 'Adicionar convidados envia convites. Mostre a lista ao dono e, com o sim dele, repita com notificar_convidados=true.');\n  const corpo = { id, eventType: tipo, start: ponta(ini, fuso), end: ponta(fim, fuso, true) };\n  camposSimples(e, corpo);\n  if (tem(e.recorrencia)) corpo.recurrence = recorrencia(e.recorrencia);\n  if (convidados.length) corpo.attendees = convidados.map((email) => ({ email }));\n  const meet = sim(e.criar_meet, 'criar_meet');\n  if (meet) corpo.conferenceData = { createRequest: { requestId: id.slice(0, 64), conferenceSolutionKey: { type: 'hangoutsMeet' } } };\n  if (tipo !== 'default' && (convidados.length || meet)) falhar('TIPO_NAO_SUPORTADO', 'Convidados e Meet só valem para evento comum.');\n  if (tipo === 'birthday') {\n    if (!ehData(ini) || fim !== ini) invalida('Aniversário é de dia inteiro e dura um dia.');\n    if (['descricao', 'local', 'recorrencia', 'visibilidade', 'disponibilidade'].some((c) => tem(e[c]))) invalida('Aniversário aceita só titulo, inicio, lembretes e cor.');\n    corpo.recurrence = [ini.slice(5) === '02-29' ? 'RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1' : 'RRULE:FREQ=YEARLY'];\n    corpo.visibility = 'private';\n    corpo.transparency = 'transparent';\n  }\n  if (tipo === 'focusTime' || tipo === 'outOfOffice') {\n    if (ehData(ini)) invalida('Este tipo exige horário de início e fim.');\n    corpo.transparency = 'opaque';\n    corpo[tipo + 'Properties'] = { autoDeclineMode: 'declineNone' };\n  }\n  if (tipo === 'workingLocation') {\n    if (!tem(e.local)) invalida('Em local_trabalho, informe local: casa ou o nome do lugar.');\n    const casa = texto(e.local).toLowerCase() === 'casa';\n    corpo.workingLocationProperties = casa ? { type: 'homeOffice', homeOffice: {} } : { type: 'customLocation', customLocation: { label: texto(e.local) } };\n    delete corpo.location;\n    corpo.visibility = 'public';\n    corpo.transparency = 'transparent';\n  }\n  const r = yield { api: 'agenda', method: 'POST', path: `/calendars/${cal}/events` + consulta({ sendUpdates: notificar ? 'all' : 'none', conferenceDataVersion: meet ? 1 : 0 }), body: corpo, repetir: true };\n  if (r.status === 409) {\n    const x = evento(conferir(yield ler(`/calendars/${cal}/events/${id}`)));\n    if (x.situacao === 'cancelled') invalida('Este id_requisicao já foi usado em um evento excluído ou movido para outra agenda. Use outro.');\n    const igual = x.titulo === corpo.summary && x.dia_inteiro === ehData(ini) && (ehData(ini) ? x.inicio === ini : +new Date(x.inicio) === +new Date(ini));\n    return { dados: x, avisos: [igual ? 'Este pedido já tinha criado o evento. Nada foi duplicado.' : 'Este id_requisicao já pertence a um evento diferente, devolvido aqui. Nada foi criado. Para criar outro, use um id_requisicao novo.'] };\n  }\n  if (tipo !== 'default' && (r.status === 400 || (r.status === 403 && !deLimite(r)))) falhar('TIPO_NAO_SUPORTADO', 'O Google não aceitou este tipo de evento nesta conta ou com estes dados. Nada foi criado.');\n  return { dados: evento(conferir(r, true)), avisos: [] };\n}\n\n// Lê o evento e resolve o alcance. Em série, só altera a série pelo próprio id dela.\nfunction* lerAlvo(e, cal, excluir) {\n  const id = identificador(e.evento_id, 'evento_id');\n  const alcance = opcao(e.alcance, 'alcance', ['ocorrencia', 'serie'], '');\n  let v = conferir(yield ler(`/calendars/${cal}/events/${id}`));\n  if (v.status === 'cancelled') falhar('NAO_ENCONTRADO', 'Este evento já foi excluído.');\n  const serie = !!v.recurrence?.length, ocorrencia = !!v.recurringEventId;\n  if ((serie || ocorrencia) && !alcance) falhar('ALCANCE_OBRIGATORIO', 'O evento se repete. Pergunte ao dono e informe alcance: ocorrencia ou serie.');\n  if (serie && alcance === 'ocorrencia') invalida('Este é o id da série. Liste os eventos do período e use o id da ocorrência.');\n  if (ocorrencia && alcance === 'serie') {\n    if (!excluir || sim(e.confirmar, 'confirmar')) invalida(`Este é o id de uma ocorrência. Para a série, leia o evento ${v.recurringEventId} e use o id e o etag dele.`);\n    v = conferir(yield ler(`/calendars/${cal}/events/${encodeURIComponent(v.recurringEventId)}`));\n  }\n  return { v, alcance: serie || ocorrencia ? alcance : 'evento' };\n}\nfunction mesmaVersao(informado, atual) {\n  if (!tem(informado)) invalida('etag é obrigatório. Leia o item antes e use o etag recebido.');\n  if (semAspas(texto(informado)) !== semAspas(atual)) falhar('CONFLITO_VERSAO', 'O item mudou desde a leitura. Leia novamente.');\n}\nfunction camposALimpar(e, permitidos) {\n  const l = texto(e.limpar_campos).toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);\n  for (const c of l) {\n    if (!permitidos.includes(c)) invalida(`limpar_campos aceita: ${permitidos.join(', ')}.`);\n    if (tem(e[c])) invalida(`${c} foi informado e também está em limpar_campos.`);\n  }\n  return l;\n}\n\nfunction* alterarEvento(e) {\n  const cal = identificador(e.calendario, 'calendario', 'primary');\n  if (!tem(e.etag)) mesmaVersao('', '');\n  const { v, alcance } = yield* lerAlvo(e, cal, false);\n  mesmaVersao(e.etag, v.etag);\n  const tipo = v.eventType || 'default';\n  if (tem(e.tipo) && tipoDe(e.tipo) !== tipo) falhar('TIPO_NAO_SUPORTADO', 'O tipo de um evento não pode ser mudado depois de criado.');\n  const limpar = camposALimpar(e, ['descricao', 'local', 'cor', 'recorrencia']);\n  const mudou = ['titulo', 'descricao', 'local', 'inicio', 'fim', 'recorrencia', 'lembretes', 'visibilidade', 'disponibilidade', 'cor', 'adicionar_convidados', 'remover_convidados'].filter((c) => tem(e[c])).concat(limpar);\n  if (!mudou.length) invalida('Informe ao menos um campo para alterar.');\n  const aceitos = { birthday: ['titulo', 'lembretes', 'cor'], fromGmail: ['lembretes', 'visibilidade', 'disponibilidade', 'cor', 'adicionar_convidados', 'remover_convidados'] }[tipo];\n  const recusados = aceitos ? mudou.filter((c) => !aceitos.includes(c)) : [];\n  if (recusados.length) falhar('TIPO_NAO_SUPORTADO', `Neste tipo de evento o Google não permite alterar: ${recusados.join(', ')}.`);\n  if (tipo === 'workingLocation' && mudou.includes('local')) falhar('TIPO_NAO_SUPORTADO', 'O lugar de um local de trabalho não é alterado aqui. Exclua e crie outro.');\n\n  const corpo = {}, avisos = [];\n  camposSimples(e, corpo);\n  if (limpar.includes('descricao')) corpo.description = '';\n  if (limpar.includes('local')) corpo.location = '';\n  if (limpar.includes('cor')) corpo.colorId = null;\n  if ((tem(e.recorrencia) || limpar.includes('recorrencia')) && alcance === 'ocorrencia') invalida('A recorrência só muda com alcance=serie.');\n  if (tem(e.recorrencia)) corpo.recurrence = recorrencia(e.recorrencia);\n  if (limpar.includes('recorrencia')) corpo.recurrence = [];\n  if (tem(e.inicio) || tem(e.fim) || tem(e.fuso)) {\n    const atual = evento(v), fuso = tem(e.fuso) ? fusoDe(e.fuso) : v.start?.timeZone || FUSO;\n    const ini = tem(e.inicio) ? quando(e.inicio, 'inicio') : atual.inicio;\n    const fim = tem(e.fim) ? quando(e.fim, 'fim') : atual.fim;\n    ordem(ini, fim);\n    if (tem(e.inicio) || tem(e.fuso)) corpo.start = pontaTroca(ini, fuso);\n    if (tem(e.fim) || tem(e.fuso)) corpo.end = pontaTroca(fim, fuso, true);\n  } else if (tem(e.recorrencia) && !v.start?.date && !v.start?.timeZone) {\n    corpo.start = { dateTime: v.start.dateTime, timeZone: FUSO };\n    corpo.end = { dateTime: v.end.dateTime, timeZone: FUSO };\n  }\n\n  const mais = emails(e.adicionar_convidados, 'adicionar_convidados'), menos = emails(e.remover_convidados, 'remover_convidados');\n  const notificar = sim(e.notificar_convidados, 'notificar_convidados');\n  if (mais.length && !notificar) falhar('CONVIDADOS_NAO_AUTORIZADOS', 'Adicionar convidados envia convites. Mostre a lista ao dono e, com o sim dele, repita com notificar_convidados=true.');\n  if (mais.length || menos.length) {\n    if (v.attendeesOmitted) falhar('SEM_PERMISSAO', 'O Google não mostrou a lista completa de convidados, então ela não será alterada.');\n    const lista = (v.attendees || []).filter((a) => !menos.includes(String(a.email).toLowerCase()));\n    for (const email of mais) if (!lista.some((a) => String(a.email).toLowerCase() === email)) lista.push({ email });\n    corpo.attendees = lista;\n  }\n  if (v.attendees?.length && !notificar) avisos.push('O evento tem convidados e eles não foram avisados da alteração.');\n  const r = yield { api: 'agenda', method: 'PATCH', path: `/calendars/${cal}/events/${encodeURIComponent(v.id)}` + consulta({ sendUpdates: notificar ? 'all' : 'none' }), body: corpo, headers: { 'If-Match': v.etag }, repetir: true };\n  return { dados: evento(conferir(r, true)), avisos };\n}\n\nfunction* excluirEvento(e) {\n  const cal = identificador(e.calendario, 'calendario', 'primary');\n  const { v, alcance } = yield* lerAlvo(e, cal, true);\n  const x = evento(v), notificar = sim(e.notificar_convidados, 'notificar_convidados');\n  if (!sim(e.confirmar, 'confirmar')) {\n    falhar('CONFIRMACAO_NECESSARIA', 'Nada foi excluído. Mostre esta prévia ao dono e espere o sim. Depois repita com confirmar=true e o evento_id e o etag da prévia.', {\n      previa: { evento_id: x.id, etag: x.etag, titulo: x.titulo, inicio: x.inicio, fim: x.fim, alcance, recorrencia: x.recorrencia, convidados: x.convidados.map((c) => c.email) },\n    });\n  }\n  mesmaVersao(e.etag, v.etag);\n  const r = yield { api: 'agenda', method: 'DELETE', path: `/calendars/${cal}/events/${encodeURIComponent(v.id)}` + consulta({ sendUpdates: notificar ? 'all' : 'none' }), headers: { 'If-Match': v.etag }, repetir: true };\n  if (!(r.ambiguo && [404, 410].includes(r.status))) conferir(r, true);\n  return { dados: { id: x.id, excluido: true, alcance }, avisos: x.convidados.length && !notificar ? ['O evento tinha convidados e eles não foram avisados.'] : [] };\n}\n\n// Move o evento para outra agenda. O Google só aceita evento comum e, em série, a série inteira.\nfunction* moverEvento(e) {\n  const cal = identificador(e.calendario, 'calendario', 'primary');\n  const dest = identificador(e.calendario_destino, 'calendario_destino');\n  if (!tem(e.etag)) mesmaVersao('', '');\n  const notificar = sim(e.notificar_convidados, 'notificar_convidados');\n  const c = conferir(yield ler(`/users/me/calendarList/${dest}`));\n  if (dest === cal || c.id === decodeURIComponent(cal) || (c.primary && cal === 'primary')) invalida('O evento já está nesta agenda. Informe outra em calendario_destino.');\n  if (!['owner', 'writer'].includes(c.accessRole)) falhar('SEM_PERMISSAO', 'A conta só pode ler a agenda de destino. Nada foi movido.');\n  const { v, alcance } = yield* lerAlvo(e, cal, false);\n  if (alcance === 'ocorrencia') invalida('O Google não move uma ocorrência sozinha, só a série inteira. Pergunte ao dono se quer mover a série.');\n  mesmaVersao(e.etag, v.etag);\n  if ((v.eventType || 'default') !== 'default') falhar('TIPO_NAO_SUPORTADO', 'O Google só move eventos comuns entre agendas.');\n  if (v.attendees?.length && !notificar) falhar('CONVIDADOS_NAO_AUTORIZADOS', 'O evento tem convidados. Mover troca o organizador, e o Google pode enviar e-mails a eles. Com o sim do dono, repita com notificar_convidados=true.');\n  const id = encodeURIComponent(v.id);\n  const r = yield { api: 'agenda', method: 'POST', path: `/calendars/${cal}/events/${id}/move` + consulta({ destination: c.id, sendUpdates: notificar ? 'all' : 'none' }), headers: { 'If-Match': v.etag }, repetir: true };\n  let x = r.body;\n  if (r.ambiguo && r.status >= 400) {\n    const d = yield ler(`/calendars/${encodeURIComponent(c.id)}/events/${id}`);\n    if (d.status === 200 && d.body?.status !== 'cancelled') x = d.body; else conferir(r, true);\n  } else x = conferir(r, true);\n  const avisos = ['O evento agora está em outra agenda. Para ler, alterar ou excluir, informe calendario com o ID dela.'], antes = evento(v).lembretes, depois = evento(x).lembretes;\n  if (antes !== depois) avisos.push(`Os lembretes mudaram de ${antes} para ${depois}, o padrão da agenda de destino. Conte ao dono e, se ele quiser os anteriores, use agenda_alterar_evento com lembretes=${antes}.`);\n  return { dados: { ...evento(x), calendario: c.id, calendario_nome: c.summaryOverride || c.summary || '' }, avisos };\n}\n\nfunction* listarCalendarios(e) {\n  const b = conferir(yield ler('/users/me/calendarList' + consulta({ maxResults: 100, pageToken: texto(e.pagina) })));\n  return { dados: { calendarios: (b.items || []).map((c) => ({ id: c.id, nome: c.summaryOverride || c.summary, principal: !!c.primary, permissao: c.accessRole, fuso: c.timeZone })) }, avisos: [], pagina: b.nextPageToken };\n}\nfunction* listarEventos(e, st) {\n  const cal = identificador(e.calendario, 'calendario', 'primary');\n  const { ini, fim } = periodo(e, st, 30), tipo = tipoDe(e.tipo);\n  const b = conferir(yield ler(`/calendars/${cal}/events` + consulta({ singleEvents: true, orderBy: 'startTime', timeMin: ini, timeMax: fim, timeZone: FUSO, q: texto(e.busca), eventTypes: tipo, maxResults: limite(e.limite, 100, 50), pageToken: texto(e.pagina) })));\n  return { dados: { periodo: { inicio: ini, fim }, eventos: (b.items || []).filter((x) => x.status !== 'cancelled').map(evento) }, avisos: [], pagina: b.nextPageToken };\n}\nfunction* obterEvento(e) {\n  const cal = identificador(e.calendario, 'calendario', 'primary');\n  return { dados: evento(conferir(yield ler(`/calendars/${cal}/events/${identificador(e.evento_id, 'evento_id')}`))), avisos: [] };\n}\nfunction* disponibilidade(e, st) {\n  const { ini, fim } = periodo(e, st, 7);\n  const ids = (texto(e.calendarios) || 'primary').split(',').map((x) => decodeURIComponent(identificador(x, 'calendarios')));\n  if (ids.length > 50) invalida('calendarios: até 50 por consulta.');\n  const b = conferir(yield { api: 'agenda', method: 'POST', path: '/freeBusy', body: { timeMin: ini, timeMax: fim, timeZone: FUSO, items: ids.map((id) => ({ id })) }, repetir: true });\n  const c = Object.entries(b.calendars || {});\n  return {\n    dados: { periodo: { inicio: ini, fim }, calendarios: c.filter(([, v]) => !v.errors).map(([id, v]) => ({ calendario: id, ocupado: (v.busy || []).map((o) => ({ inicio: o.start, fim: o.end })) })) },\n    avisos: c.filter(([, v]) => v.errors).map(([id]) => `Não foi possível consultar o calendário ${id}. Não o considere livre.`),\n  };\n}\n\n// ---------- tarefas ----------\nconst tarefa = (t) => ({\n  id: t.id, etag: semAspas(t.etag), titulo: t.title || '', notas: t.notes || '',\n  situacao: t.status === 'completed' ? 'concluida' : 'pendente', prazo: t.due ? t.due.slice(0, 10) : null, concluida_em: t.completed || null,\n  tarefa_pai: t.parent || null, atribuida: !!t.assignmentInfo, link: t.webViewLink || null,\n});\nfunction prazo(v, avisos) {\n  const t = texto(v);\n  if (ehData(t)) return t + 'T00:00:00.000Z';\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}/.test(t) || !ehData(t.slice(0, 10))) invalida('prazo: use AAAA-MM-DD.');\n  avisos.push('O Google Tasks guarda só a data do prazo, então a hora não foi salva. Se o horário importa, ofereça criar um evento.');\n  return t.slice(0, 10) + 'T00:00:00.000Z';\n}\nconst listaDe = (e) => identificador(e.lista, 'lista', '@default');\nfunction* listarListas(e) {\n  const b = conferir(yield ler('/users/@me/lists' + consulta({ maxResults: 100, pageToken: texto(e.pagina) }), 'tarefas'));\n  return { dados: { listas: (b.items || []).map((l) => ({ id: l.id, nome: l.title })) }, avisos: [], pagina: b.nextPageToken };\n}\nfunction* listarTarefas(e) {\n  const s = opcao(e.situacao, 'situacao', ['pendentes', 'concluidas', 'todas'], 'pendentes');\n  for (const c of ['prazo_de', 'prazo_ate']) if (tem(e[c]) && !ehData(texto(e[c]))) invalida(`${c}: use AAAA-MM-DD.`);\n  const b = conferir(yield ler(`/lists/${listaDe(e)}/tasks` + consulta({\n    maxResults: limite(e.limite, 100, 50), pageToken: texto(e.pagina), showCompleted: s !== 'pendentes', showHidden: s !== 'pendentes', showAssigned: true,\n    dueMin: tem(e.prazo_de) ? texto(e.prazo_de) + 'T00:00:00.000Z' : '', dueMax: tem(e.prazo_ate) ? somaDias(texto(e.prazo_ate), 1) + 'T00:00:00.000Z' : '',\n  }), 'tarefas'));\n  const l = (b.items || []).map(tarefa).filter((t) => (s !== 'concluidas' || t.situacao === 'concluida') && (!tem(e.prazo_ate) || (t.prazo && t.prazo <= texto(e.prazo_ate))));\n  return { dados: { tarefas: l }, avisos: [], pagina: b.nextPageToken };\n}\nfunction* obterTarefa(e) {\n  return { dados: tarefa(conferir(yield ler(`/lists/${listaDe(e)}/tasks/${identificador(e.tarefa_id, 'tarefa_id')}`, 'tarefas'))), avisos: [] };\n}\nfunction* criarTarefa(e) {\n  if (!tem(e.titulo)) invalida('titulo é obrigatório.');\n  const avisos = [], corpo = { title: texto(e.titulo) };\n  if (tem(e.notas)) corpo.notes = texto(e.notas);\n  if (tem(e.prazo)) corpo.due = prazo(e.prazo, avisos);\n  const pai = tem(e.tarefa_pai) ? decodeURIComponent(identificador(e.tarefa_pai, 'tarefa_pai')) : '';\n  const r = yield { api: 'tarefas', method: 'POST', path: `/lists/${listaDe(e)}/tasks` + consulta({ parent: pai }), body: corpo, repetir: false };\n  return { dados: tarefa(conferir(r, true)), avisos };\n}\nfunction* alterarTarefa(e) {\n  const lista = listaDe(e), id = identificador(e.tarefa_id, 'tarefa_id'), avisos = [], corpo = {};\n  if (!tem(e.etag)) mesmaVersao('', '');\n  const limpar = camposALimpar(e, ['notas', 'prazo']);\n  if (tem(e.titulo)) corpo.title = texto(e.titulo);\n  if (tem(e.notas)) corpo.notes = texto(e.notas);\n  if (tem(e.prazo)) corpo.due = prazo(e.prazo, avisos);\n  if (limpar.includes('notas')) corpo.notes = '';\n  if (limpar.includes('prazo')) corpo.due = null;\n  const s = opcao(e.situacao, 'situacao', ['pendente', 'concluida'], '');\n  if (s === 'concluida') corpo.status = 'completed';\n  if (s === 'pendente') Object.assign(corpo, { status: 'needsAction', completed: null });\n  if (!Object.keys(corpo).length) invalida('Informe ao menos um campo para alterar.');\n  const t = conferir(yield ler(`/lists/${lista}/tasks/${id}`, 'tarefas'));\n  mesmaVersao(e.etag, t.etag);\n  const r = yield { api: 'tarefas', method: 'PATCH', path: `/lists/${lista}/tasks/${id}`, body: corpo, repetir: false };\n  return { dados: tarefa(conferir(r, true)), avisos };\n}\nfunction* excluirTarefa(e) {\n  const lista = listaDe(e), id = identificador(e.tarefa_id, 'tarefa_id');\n  const t = conferir(yield ler(`/lists/${lista}/tasks/${id}`, 'tarefas'));\n  if (!sim(e.confirmar, 'confirmar')) {\n    const x = tarefa(t);\n    falhar('CONFIRMACAO_NECESSARIA', 'Nada foi excluído. Mostre esta prévia ao dono e espere o sim. Depois repita com confirmar=true e o etag da prévia.' + (x.atribuida ? ' ATENÇÃO: a tarefa veio do Docs ou do Chat, e excluir aqui apaga também a original.' : ''), {\n      previa: { tarefa_id: x.id, etag: x.etag, titulo: x.titulo, prazo: x.prazo, situacao: x.situacao, atribuida: x.atribuida },\n    });\n  }\n  mesmaVersao(e.etag, t.etag);\n  conferir(yield { api: 'tarefas', method: 'DELETE', path: `/lists/${lista}/tasks/${id}`, repetir: false }, true);\n  return { dados: { id: t.id, excluido: true }, avisos: [] };\n}\n\nconst OPERACOES = {\n  agenda_listar_calendarios: listarCalendarios, agenda_listar_eventos: listarEventos, agenda_obter_evento: obterEvento,\n  agenda_consultar_disponibilidade: disponibilidade, agenda_criar_evento: criarEvento, agenda_alterar_evento: alterarEvento, agenda_excluir_evento: excluirEvento, agenda_mover_evento: moverEvento,\n  tarefas_listar_listas: listarListas, tarefas_listar: listarTarefas, tarefas_obter: obterTarefa, tarefas_criar: criarTarefa, tarefas_alterar: alterarTarefa, tarefas_excluir: excluirTarefa,\n};\n\n// ---------- laço ----------\nfunction encerrar(st, saida) {\n  const op = saida.operacao;\n  return { fase: 'fim', saida, auditar: GRAVA.includes(op), auditoria: { operacao: op, item_id: String(saida.dados?.id || st.entrada.evento_id || st.entrada.tarefa_id || ''), resultado: saida.ok ? 'ok' : saida.erro.codigo } };\n}\nfunction avancar(st) {\n  const op = texto(st.entrada.operacao);\n  try {\n    if (!Object.hasOwn(OPERACOES, op)) invalida('Operação desconhecida.');\n    const g = OPERACOES[op](st.entrada, st);\n    let p = g.next();\n    for (const r of st.respostas) p = g.next(r);\n    if (p.done) return encerrar(st, { ok: true, operacao: op, dados: p.value.dados, avisos: p.value.avisos, proxima_pagina: p.value.pagina || null });\n    return { fase: 'chamar', req: { headers: {}, body: null, ...p.value }, espera: 0, st: { ...st, tentativa: 1, ambiguo: false } };\n  } catch (x) {\n    const f = x instanceof Falha ? x : new Falha('ERRO_GOOGLE', 'Falha interna ao tratar a operação.');\n    return encerrar(st, { ok: false, operacao: Object.hasOwn(OPERACOES, op) ? op : 'desconhecida', erro: { codigo: f.codigo, mensagem: f.message, repetivel: !!f.extra.repetivel, ...(f.extra.previa ? { previa: f.extra.previa } : {}) } });\n  }\n}\nfunction motor(json, anterior, agora) {\n  if (!anterior) return avancar({ entrada: json, agora, respostas: [] });\n  const { st, req } = anterior;\n  const erro = json.error ? JSON.stringify(json.error) : '';\n  const r = { status: Number(json.statusCode) || 0, body: json.body && typeof json.body === 'object' ? json.body : null };\n  if (!r.status && /invalid_grant|refresh token|access token|oauth|credential/i.test(erro)) r.credencial = true;\n  const incerto = st.ambiguo || r.status === 0 || r.status >= 500;\n  if (req.repetir && !r.credencial && transitorio(r) && st.tentativa < 3) {\n    return { fase: 'chamar', req, espera: st.tentativa * 2, st: { ...st, tentativa: st.tentativa + 1, ambiguo: incerto } };\n  }\n  return avancar({ ...st, respostas: [...st.respostas, { ...r, ambiguo: st.ambiguo }] });\n}\n\n// ---------- ligação com o n8n ----------\nlet anterior = null;\nfor (let i = 0; i < 30; i++) {\n  try {\n    const x = $('Chamar o Google?').all(0, i);\n    if (!x.length) break;\n    anterior = x[0].json;\n  } catch (_) { break; }\n}\nreturn [{ json: motor($input.first().json, anterior, new Date().toISOString()) }];\n"
+      }
+    },
+    {
+      "id": "chamar-o-google-",
+      "name": "Chamar o Google?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.fase === 'chamar' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "esperar-antes-",
+      "name": "Esperar antes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.espera > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "esperar",
+      "name": "Esperar",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        -120
+      ],
+      "parameters": {
+        "amount": "={{ $json.espera }}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "tem-corpo-",
+      "name": "Tem corpo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.req.body !== null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "google-com-corpo",
+      "name": "Google com corpo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        -100
+      ],
+      "parameters": {
+        "method": "={{ $json.req.method }}",
+        "url": "={{ ($json.req.api === 'tarefas' ? 'https://tasks.googleapis.com/tasks/v1' : 'https://www.googleapis.com/calendar/v3') + $json.req.path }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify($json.req.headers) }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req.body) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "ID-CREDENCIAL-GOOGLE",
+          "name": "Agenda Google MCP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "google-sem-corpo",
+      "name": "Google sem corpo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        80
+      ],
+      "parameters": {
+        "method": "={{ $json.req.method }}",
+        "url": "={{ ($json.req.api === 'tarefas' ? 'https://tasks.googleapis.com/tasks/v1' : 'https://www.googleapis.com/calendar/v3') + $json.req.path }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify($json.req.headers) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "ID-CREDENCIAL-GOOGLE",
+          "name": "Agenda Google MCP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "auditar-",
+      "name": "Auditar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.auditar }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "registrar-auditoria",
+      "name": "Registrar auditoria",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        260
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "ID-TABELA-AUDITORIA"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "horario": "={{ $now.toISO() }}",
+            "operacao": "={{ $json.auditoria.operacao }}",
+            "item_id": "={{ $json.auditoria.item_id }}",
+            "resultado": "={{ $json.auditoria.resultado }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "horario",
+              "displayName": "horario",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "operacao",
+              "displayName": "operacao",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "item_id",
+              "displayName": "item_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "resultado",
+              "displayName": "resultado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "responder",
+      "name": "Responder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Devolve a saída do Motor, sem depender do resultado da auditoria.\nfor (let i = 0; i < 30; i++) {\n  try {\n    const x = $('Chamar o Google?').all(1, i);\n    if (x.length && x[0].json.saida) return [{ json: x[0].json.saida }];\n  } catch (_) { break; }\n}\nreturn [{ json: { ok: false, operacao: 'desconhecida', erro: { codigo: 'ERRO_GOOGLE', mensagem: 'Falha interna. Confira o item antes de repetir.', repetivel: false } } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Entrada": {
+      "main": [
+        [
+          {
+            "node": "Motor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Motor": {
+      "main": [
+        [
+          {
+            "node": "Chamar o Google?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar o Google?": {
+      "main": [
+        [
+          {
+            "node": "Esperar antes?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Auditar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar antes?": {
+      "main": [
+        [
+          {
+            "node": "Esperar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tem corpo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar": {
+      "main": [
+        [
+          {
+            "node": "Tem corpo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem corpo?": {
+      "main": [
+        [
+          {
+            "node": "Google com corpo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google sem corpo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google com corpo": {
+      "main": [
+        [
+          {
+            "node": "Motor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google sem corpo": {
+      "main": [
+        [
+          {
+            "node": "Motor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auditar?": {
+      "main": [
+        [
+          {
+            "node": "Registrar auditoria",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar auditoria": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "callerPolicy": "workflowsFromAList",
+    "callerIds": "ID-WORKFLOW-MCP"
+  }
+}

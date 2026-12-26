@@ -1,0 +1,24 @@
+// Trechos para o openclaw.json. Testado no OpenClaw 2026.12.14.
+// Troque DOMINIO-N8N pelo seu domínio. Não publique o arquivo com o token preenchido.
+{
+  env: { vars: { AGENDA_MCP_TOKEN: "CHAVE-API" } },
+  mcp: {
+    servers: {
+      "agenda-google": {
+        url: "https://DOMINIO-N8N/mcp/agenda-google",
+        transport: "streamable-http",
+        headers: { Authorization: "Bearer ${AGENDA_MCP_TOKEN}" },
+        // Lista explícita. Ao criar uma ferramenta, acrescente o nome: isso também renova a lista no Gateway.
+        toolFilter: {
+          include: [
+            "agenda_listar_calendarios", "agenda_listar_eventos", "agenda_obter_evento", "agenda_consultar_disponibilidade",
+            "agenda_criar_evento", "agenda_alterar_evento", "agenda_mover_evento", "agenda_excluir_evento",
+            "tarefas_listar_listas", "tarefas_listar", "tarefas_obter", "tarefas_criar", "tarefas_alterar", "tarefas_excluir",
+          ],
+        },
+      },
+    },
+  },
+  // Se você já usa tools.allow, acrescente "agenda-google__*" à lista atual, sem apagar o que existe.
+  // Para bloquear um agente, acrescente "agenda-google__*" ao tools.deny dele.
+}

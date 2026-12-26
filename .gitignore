@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+*.key
+*.token
+*.pem
+client_secret*.json
+node_modules/

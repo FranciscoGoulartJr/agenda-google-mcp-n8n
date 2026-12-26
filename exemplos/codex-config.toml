@@ -1,0 +1,4 @@
+# Acrescente ao arquivo ~/.codex/config.toml
+[mcp_servers.agenda-google]
+url = "https://DOMINIO-N8N/mcp/agenda-google"
+bearer_token_env_var = "AGENDA_MCP_TOKEN"

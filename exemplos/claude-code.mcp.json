@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "agenda-google": {
+      "type": "http",
+      "url": "https://DOMINIO-N8N/mcp/agenda-google",
+      "headers": { "Authorization": "Bearer ${AGENDA_MCP_TOKEN}" }
+    }
+  }
+}
